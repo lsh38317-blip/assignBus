@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>seoulks_attend_count</title>
+<!-- [v67] 등록된 집회 기준 정렬 — 연도 최신 먼저(고정) → 집회월 오름차순(머리글 클릭 시 오름/내림 전환) → 같은 월은 집회종류 가나다순 → 등록순 -->
 <!-- [v66] 피벗 구역 콤보 — 교구별 고정 목록(n1~n5, "11구역" 형태), 전체 교구·기타일 때 구역 콤보 비활성(전체 구역 고정), 목록 밖 구역은 교구 전체 조회에만 포함 -->
 <!-- [v65] 피벗 6화면(총괄·하루이상·5일이상·죄/복음·구원시인·주일참석) 조회조건에 교구·구역 콤보 추가 — 교구 1~4 고정+5~9 데이터 있으면 자동+기타, 구역은 연도(+종류) 데이터 기준·교구로 좁힘, 조회 버튼으로 반영, 집회 열은 전체 조회와 동일, 구역 1개 조회 시 소계·총합계 숨김, 엑셀다운 조건 표시 -->
 <!-- [v64] 지난 집회 CSV 일괄등록 = 파일 기준 동기화 — 같은 구역·대상자 없으면 신규, 있으면 수정(내용 같으면 변경없음, DB 중복은 모두 수정, 빈 칸도 덮어씀), 파일에 없는 DB 대상자는 "삭제" 체크 시 삭제 / 처리 순서 신규→수정→삭제, 신규·수정 실패 시 삭제 건너뜀 / 오류 행 제외(B안) / 정상 0건 삭제 금지·30% 초과 경고 / 처리 직전 재조회 비교. 현재·다음 집회는 기존(신규만) -->
@@ -1343,7 +1344,7 @@ table.pv.pv-sum-tbl thead .pv-gs{border-left:2px solid #4a5a86}
             <sc-raw-thead>
               <sc-raw-tr>
                 <sc-raw-th>집회년도</sc-raw-th>
-                <sc-raw-th>집회월</sc-raw-th>
+                <sc-raw-th class="sort-th" title="집회월 정렬 전환" sc-camel-on-click="{{toggleMeetingSort}}">집회월<span class="sort-mark">{{meetingSortMark}}</span></sc-raw-th>
                 <sc-raw-th>집회 종류</sc-raw-th>
                 <sc-raw-th>강사</sc-raw-th>
                 <sc-raw-th>집회일수</sc-raw-th>
@@ -1574,6 +1575,14 @@ function dayText(row) {
 }
 // 교구 묶음 키: 구역 첫자리(1~9). 0으로 시작(00·01)·숫자 아님·빈값은 'Z'(맨 마지막 묶음).
 // [v66] 교구별 고정 구역 목록 — 교구 n → n1~n5 (기타·전체는 선택 불가 = 빈 목록)
+// [v67] 등록된 집회 기준 정렬 — 연도는 항상 최신 먼저, 월은 dir(asc/desc), 같은 월은 집회종류 이름 가나다순, 그다음 등록순(idx)
+function compareMeeting(a, b, dir, ctx) {
+  var ya = stripUnit(ctx.yearLabel(a.year)), yb = stripUnit(ctx.yearLabel(b.year));
+  if (ya !== yb) return yb - ya;
+  var ma = stripUnit(ctx.monthLabel(a.month)), mb = stripUnit(ctx.monthLabel(b.month));
+  if (ma !== mb) return dir === "desc" ? mb - ma : ma - mb;
+  return String(ctx.kindLabel(a.kind)).localeCompare(String(ctx.kindLabel(b.kind)), "ko") || ((a._idx || 0) - (b._idx || 0));
+}
 function zoneFixedList(district) {
   if (!/^[1-9]$/.test(String(district || ""))) return [];
   return [1, 2, 3, 4, 5].map(function (k) { return String(district) + k; });
@@ -1812,6 +1821,7 @@ class Component extends DCLogic {
       meetingYearFilter: "",            // [v61] ""=현재 연도(공통코드에 없으면 "전체")
       meetingYearFilterApplied: "전체",
       meetingQueried: false,            // [v61] 조회 버튼을 눌러야 목록 표시
+      meetingSortDir: "asc",            // [v67] 집회월 정렬 방향
 
       majorEditingId: null,
       majorForm: { code: "", name: "" },
@@ -2416,7 +2426,8 @@ class Component extends DCLogic {
   // [v61] 년도 콤보 값 — ""이면 현재 연도 코드(없으면 "전체")
   meetingYearFilterValue() { return this.state.meetingYearFilter || this.curYearCode() || "전체"; }
   // [v61] 년도 변경 시 조회결과 초기화(조회 버튼으로 다시 조회)
-  setMeetingYearFilter(val) { this.setState({ meetingYearFilter: val, meetingQueried: false }); }
+  setMeetingYearFilter(val) { this.setState({ meetingYearFilter: val, meetingQueried: false, meetingSortDir: "asc" }); } // [v67] 정렬 ▲
+  toggleMeetingSort() { this.setState({ meetingSortDir: this.state.meetingSortDir === "desc" ? "asc" : "desc" }); } // [v67]
   applyMeetingYearFilter() { this.setState({ meetingYearFilterApplied: this.meetingYearFilterValue(), meetingQueried: true }); }
   updateMeetingForm(field, val) {
     var f = Object.assign({}, this.state.meetingForm);
@@ -3526,7 +3537,7 @@ class Component extends DCLogic {
     // [v25 — 참석자 행 수정] 다른 메뉴로 이동했다가 "참석정보 등록"으로 돌아왔을 때 수정모드가
     // 남아있지 않도록, 메뉴 전환 시 resetForm()을 함께 호출한다.
     var navSubItems = MENU_KEYS.map(function (key) {
-      return { key: key, label: key, cls: key === view ? "active" : "", select: function () { if (self.state.csvBusy) { alert("일괄등록이 진행 중입니다. 완료 후 이동하세요."); return; } if (!self.guardBulk()) return; self.resetForm(); self.resetPivot(); self.resetListMeeting(); self.setState({ attendTab: "single", csvMeetingId: "", csvFileName: "", csvRows: [], csvProgress: "", attendYear: "", csvYear: "", listSortDir: "asc", csvSortDir: "asc", csvDeleteChecked: false, csvDelResult: {}, meetingYearFilter: "", meetingYearFilterApplied: "전체", meetingQueried: false, attendForm: Object.assign({}, self.state.attendForm, { meetingId: "" }) }); self.setState({ view: key, expandAttend: true, sidebarOpen: false }); } };
+      return { key: key, label: key, cls: key === view ? "active" : "", select: function () { if (self.state.csvBusy) { alert("일괄등록이 진행 중입니다. 완료 후 이동하세요."); return; } if (!self.guardBulk()) return; self.resetForm(); self.resetPivot(); self.resetListMeeting(); self.setState({ attendTab: "single", csvMeetingId: "", csvFileName: "", csvRows: [], csvProgress: "", attendYear: "", csvYear: "", listSortDir: "asc", csvSortDir: "asc", csvDeleteChecked: false, csvDelResult: {}, meetingYearFilter: "", meetingYearFilterApplied: "전체", meetingQueried: false, meetingSortDir: "asc", attendForm: Object.assign({}, self.state.attendForm, { meetingId: "" }) }); self.setState({ view: key, expandAttend: true, sidebarOpen: false }); } };
     });
 
     var topDefs = [
@@ -3535,7 +3546,7 @@ class Component extends DCLogic {
       { key: "공통코드관리", label: "공통코드관리", icon: "⚙" }
     ];
     var navTopItems = topDefs.map(function (d) {
-      return { key: d.key, label: d.label, icon: d.icon, cls: d.key === view ? "active" : "", select: function () { if (self.state.csvBusy) { alert("일괄등록이 진행 중입니다. 완료 후 이동하세요."); return; } if (!self.guardBulk()) return; self.resetForm(); self.resetPivot(); self.resetListMeeting(); self.setState({ attendTab: "single", csvMeetingId: "", csvFileName: "", csvRows: [], csvProgress: "", attendYear: "", csvYear: "", listSortDir: "asc", csvSortDir: "asc", csvDeleteChecked: false, csvDelResult: {}, meetingYearFilter: "", meetingYearFilterApplied: "전체", meetingQueried: false, attendForm: Object.assign({}, self.state.attendForm, { meetingId: "" }) }); self.setState({ view: d.key, sidebarOpen: false }); } };
+      return { key: d.key, label: d.label, icon: d.icon, cls: d.key === view ? "active" : "", select: function () { if (self.state.csvBusy) { alert("일괄등록이 진행 중입니다. 완료 후 이동하세요."); return; } if (!self.guardBulk()) return; self.resetForm(); self.resetPivot(); self.resetListMeeting(); self.setState({ attendTab: "single", csvMeetingId: "", csvFileName: "", csvRows: [], csvProgress: "", attendYear: "", csvYear: "", listSortDir: "asc", csvSortDir: "asc", csvDeleteChecked: false, csvDelResult: {}, meetingYearFilter: "", meetingYearFilterApplied: "전체", meetingQueried: false, meetingSortDir: "asc", attendForm: Object.assign({}, self.state.attendForm, { meetingId: "" }) }); self.setState({ view: d.key, sidebarOpen: false }); } };
     });
 
     // [v18 — 구성 P] 참석정보 등록 화면의 목록 — attendanceRows(=attendee 1행당 1건, 집회 정보는
@@ -3852,7 +3863,9 @@ class Component extends DCLogic {
         if (!self.state.meetingQueried) return false; // [v61] 조회 전 목록 비움
         // [v18] meetingYearFilterApplied도 이제 코드값이므로 코드끼리 그대로 비교한다.
         return self.state.meetingYearFilterApplied === "전체" || (mcx.toCode("year", m.year) || m.year) === self.state.meetingYearFilterApplied;
-      }).map(function (m) {
+      }).map(function (m, i) { return Object.assign({}, m, { _idx: i }); }) // [v67] 등록순 보존
+        .sort(function (a, b) { return compareMeeting(a, b, self.state.meetingSortDir, mcx); })
+        .map(function (m) {
         // 하단 목록: meeting_kind/year/month에 저장된 값이 코드면 이름으로 매핑하고, 매핑이 안 되면(레거시 데이터)
         // 저장된 원문을 그대로 표시한다(하위호환).
         var kindLabel = mcx.kindLabel(m.kind);
@@ -3860,6 +3873,8 @@ class Component extends DCLogic {
         var monthLabel = mcx.monthLabel(m.month);
         return { id: m.id, year: yearLabel, month: monthLabel, kind: kindLabel, instructor: m.instructor || "-", days: m.days, longStd: m.longStd, gospelStd: m.gospelStd, edit: function () { self.editMeeting(m.id); }, remove: function () { self.removeMeeting(m.id); } };
       }),
+      meetingSortMark: this.state.meetingSortDir === "desc" ? "▼" : "▲", // [v67]
+      toggleMeetingSort: function () { self.toggleMeetingSort(); },
       meetingRowCount: this.state.meetings.filter(function (m) {
         return self.state.meetingYearFilterApplied === "전체" || (mcx.toCode("year", m.year) || m.year) === self.state.meetingYearFilterApplied;
       }).length,
